@@ -184,7 +184,15 @@ async def async_main() -> None:
         )
         logger.info("TestAPI enabled: http://%s:%d", test_api_host, test_api_port)
 
-    await asyncio.gather(*tasks)
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        logger.info("XiaoPaw shutting down...")
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await cron_svc.stop()
+        await runner.shutdown()
 
 
 async def _run_test_api(app: object, host: str, port: int) -> None:

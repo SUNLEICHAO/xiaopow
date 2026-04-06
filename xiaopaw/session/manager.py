@@ -190,7 +190,7 @@ class SessionManager:
         """write-then-rename: 防止写入中途崩溃导致文件损坏"""
         tmp_path = self._index_path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-        tmp_path.rename(self._index_path)
+        os.replace(tmp_path, self._index_path)
 
     def _jsonl_path(self, session_id: str) -> Path:
         return self._sessions_dir / f"{session_id}.jsonl"

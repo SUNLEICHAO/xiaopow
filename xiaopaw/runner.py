@@ -190,12 +190,15 @@ class Runner:
         )
 
         # 7. 写入 session 历史
-        await self._session_mgr.append(
-            session.id,
-            user=user_content,
-            feishu_msg_id=inbound.msg_id,
-            assistant=reply,
-        )
+        try:
+            await self._session_mgr.append(
+                session.id,
+                user=user_content,
+                feishu_msg_id=inbound.msg_id,
+                assistant=reply,
+            )
+        except Exception:
+            logger.exception("[%s] failed to persist session history", key)
 
         # 8. 发送回复：优先更新卡片，失败时降级为 send()
         if card_msg_id:

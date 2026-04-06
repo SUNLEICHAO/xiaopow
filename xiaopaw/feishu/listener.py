@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from collections.abc import Awaitable, Callable
 
 from lark_oapi.client import LogLevel
@@ -170,14 +171,39 @@ class FeishuListener:
             log_level=log_level,
             event_handler=handler,
         )
+        self._thread: threading.Thread | None = None
+        self._thread_error: BaseException | None = None
+        self._thread_lock = threading.Lock()
 
     async def start(self) -> None:
-        """启动监听（在独立线程中运行 lark-oapi 的事件循环）。"""
+        """启动监听（在守护线程中运行 lark-oapi 的事件循环）。"""
         logger.info("FeishuListener starting WebSocket client...")
-        loop = asyncio.get_running_loop()
-        # lark-oapi ws.Client.start() 为阻塞同步方法，内部自管事件循环，
-        # 这里通过线程池隔离，避免嵌套事件循环错误。
-        await loop.run_in_executor(None, self._ws_client.start)
+        with self._thread_lock:
+            if self._thread is not None and self._thread.is_alive():
+                raise RuntimeError("FeishuListener is already running")
+            self._thread_error = None
+            self._thread = threading.Thread(
+                target=self._run_ws_client,
+                name="feishu-ws-client",
+                daemon=True,
+            )
+            self._thread.start()
+
+        try:
+            while self._thread is not None and self._thread.is_alive():
+                await asyncio.sleep(0.5)
+        except asyncio.CancelledError:
+            logger.info("FeishuListener cancelled")
+            raise
+
+        if self._thread_error is not None:
+            raise RuntimeError("FeishuListener thread exited with error") from self._thread_error
+
+    def _run_ws_client(self) -> None:
+        try:
+            self._ws_client.start()
+        except BaseException as exc:  # noqa: BLE001
+            self._thread_error = exc
 
     @staticmethod
     def _extract_attachment(msg_type: str, content_json: str) -> Attachment | None:
@@ -289,6 +315,8 @@ async def run_forever(listener: FeishuListener) -> None:
     while True:  # 断线自动重连
         try:
             await listener.start()
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # pragma: no cover - 运行时行为
             logger.exception("FeishuListener stopped with error, retrying: %s", exc)
             await asyncio.sleep(5.0)
